@@ -29,7 +29,7 @@
     "locale",
     "icon.svg",
     "cordis.patch.yml",
-    "README.zh-CN.md"
+    "README.md"
   ],
   "keywords": [
     "dsh",
