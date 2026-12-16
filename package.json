@@ -1,0 +1,49 @@
+{
+  "name": "dsh-lneoi-moss",
+  "version": "0.3.0",
+  "private": true,
+  "description": "lneoi-moss：主 AI（Router）+ 前端/验收/Hop/后端（Worker）的 Super-agent 工单、授权、报告、验收修复复验闭环与 observe 模式。",
+  "type": "module",
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web"
+    }
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "lib",
+    "docs",
+    "locale",
+    "icon.svg",
+    "cordis.patch.yml",
+    "README.zh-CN.md"
+  ],
+  "keywords": [
+    "dsh",
+    "deepseek-harness",
+    "super-agent",
+    "lneoi-moss"
+  ],
+  "license": "MIT",
+  "engines": {
+    "node": ">=22"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/dsh-llm": "*",
+    "@deepseek-ai/dsh-tools": "*",
+    "@deepseek-ai/schemastery": "*"
+  }
+}

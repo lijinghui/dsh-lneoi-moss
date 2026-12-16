@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "lneoi-moss",
+    "description": "lneoi-moss: Super-agent style tickets, mandates, reports and observe mode with the main AI as Router and frontend / acceptance / Hop / backend workers.",
+    "detail": "docs/DESIGN.md"
+  }
+}

@@ -1,0 +1,5 @@
+# dsh-lneoi-moss bundle patch（POC）
+# ⚠ 本 POC 默认不安装进任何 profile；启用由用户确认后再决定。
+- insert:
+    - id: lneoi-moss
+      name: dsh-lneoi-moss

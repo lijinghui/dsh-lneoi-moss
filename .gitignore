@@ -1,0 +1,9 @@
+# 本地备份 / 运行产物
+*.bak
+*.bak-*
+*.log
+node_modules/
+work-mode-graph.html
+exports/
+.DS_Store
+Thumbs.db

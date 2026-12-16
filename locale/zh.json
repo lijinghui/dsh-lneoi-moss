@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "lneoi-moss",
+    "description": "lneoi-moss：Router（主 AI）+ Worker（前端 / 验收 / Hop / 后端）的工单、授权、报告与观察模式。",
+    "detail": "docs/DESIGN.md"
+  }
+}
