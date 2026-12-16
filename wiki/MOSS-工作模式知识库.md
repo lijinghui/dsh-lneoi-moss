@@ -26,12 +26,12 @@
 
 | 页面 | 你会知道什么 |
 |---|---|
-| [快速开始](Getting-Started) | 安装、启用、第一次验证，以及 5 个常见安装陷阱 |
-| [架构与工单流程](Architecture) | Router / Worker / Ticket / Assignment / Report / Outbox 如何流转 |
-| [命令与工具](Commands-and-Tools) | `/moss` 指令、`moss_*` 工具、Worker 回报规范 |
-| [实时进度与通知](Progress-and-Notices) | 顶部胶囊、面板实时进度、progress / result 如何到达主对话 |
-| [图谱与面板](Graph-and-Panel) | 深色控制塔、浅色工作模式图谱、浏览器查看与导出脱敏 |
-| [配置与排障](Configuration-and-Troubleshooting) | 配置项、数据文件、故障定位顺序 |
+| [快速开始](快速开始) | 安装、启用、第一次验证，以及 5 个常见安装陷阱 |
+| [架构与工单流程](架构与工单流程) | Router / Worker / Ticket / Assignment / Report / Outbox 如何流转 |
+| [命令与工具](命令与工具) | `/moss` 指令、`moss_*` 工具、Worker 回报规范 |
+| [实时进度与通知](实时进度与通知) | 顶部胶囊、面板实时进度、progress / result 如何到达主对话 |
+| [图谱与面板](图谱与面板) | 深色控制塔、浅色工作模式图谱、浏览器查看与导出脱敏 |
+| [配置与排障](配置与排障) | 配置项、数据文件、故障定位顺序 |
 
 ## MOSS 的三条原则
 

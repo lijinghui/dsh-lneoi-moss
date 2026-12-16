@@ -303,7 +303,7 @@ MOSS 不会隐瞒这些：
 
 - 概念依据：DeepSeek Harness 团队《Super-agent 设计探索：迈向更自主的 Agent 系统》（2026-10-31）与开源原型 <https://github.com/deepseek-ai/dsh-superagent-prototype>；
 - 设计细节：[docs/DESIGN.md](docs/DESIGN.md)；调用关系：[docs/CALL-GRAPH.md](docs/CALL-GRAPH.md)；
-- Wiki：[https://github.com/lijinghui/dsh-lneoi-moss/wiki](https://github.com/lijinghui/dsh-lneoi-moss/wiki)；
+- Wiki：[https://github.com/lijinghui/dsh-lneoi-moss/wiki/MOSS-工作模式知识库](https://github.com/lijinghui/dsh-lneoi-moss/wiki/MOSS-工作模式知识库)；
 - 个人自用，**不再进入插件市场**；如需部署到你的 DSH，只需指向本目录安装即可。
 
 ---

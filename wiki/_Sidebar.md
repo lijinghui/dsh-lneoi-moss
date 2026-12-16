@@ -1,12 +1,12 @@
 ## MOSS 工作模式
 
-- [Home](Home)
-- [快速开始](Getting-Started)
-- [架构与工单流程](Architecture)
-- [命令与工具](Commands-and-Tools)
-- [实时进度与通知](Progress-and-Notices)
-- [图谱与面板](Graph-and-Panel)
-- [配置与排障](Configuration-and-Troubleshooting)
+- [MOSS 工作模式知识库](MOSS-工作模式知识库)
+- [快速开始](快速开始)
+- [架构与工单流程](架构与工单流程)
+- [命令与工具](命令与工具)
+- [实时进度与通知](实时进度与通知)
+- [图谱与面板](图谱与面板)
+- [配置与排障](配置与排障)
 
 ---
 
