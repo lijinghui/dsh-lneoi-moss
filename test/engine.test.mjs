@@ -381,3 +381,77 @@ test('autoDispatchChat：开启时显式聊天消息命中规则直接派工，�
     'candidate',
   )
 })
+
+test('Policy 旧 state 缺 plan/requirement 规则时自动补齐；DDL/表设计派 plan，实体/Mapper 派 backend', () => {
+  const state = emptyState()
+  state.policy.rules = state.policy.rules.filter((r) => r.id !== 'dev-plan-dba' && r.id !== 'requirement-analysis')
+  state.policy.autoDispatchChat = true
+  const e = createEngine({ state })
+  assert.ok(e.state().policy.rules.some((r) => r.id === 'dev-plan-dba'), '旧 state 应补回 dev-plan-dba')
+  assert.ok(e.state().policy.rules.some((r) => r.id === 'requirement-analysis'), '旧 state 应补回 requirement-analysis')
+  const planTicket = e.receive({
+    id: 'plan-1', source: 'chat', threadId: 'chat:plan-1',
+    text: '金蝶凭证推送迁移表设计收尾（DBA）：006 快照表 DDL 改名，同步表设计说明',
+  })
+  assert.equal(planTicket.outcome, 'accepted')
+  assert.equal(planTicket.worker, 'plan')
+  const codeTicket = e.receive({
+    id: 'be-1', source: 'chat', threadId: 'chat:plan-2',
+    text: '把实体 @TableName 和 Mapper 改成新表名',
+  })
+  assert.equal(codeTicket.outcome, 'accepted')
+  assert.equal(codeTicket.worker, 'backend')
+})
+
+test('咨询句（你觉得/哪个/呢结尾）即使命中关键词也不自动派工', () => {
+  const state = emptyState()
+  state.policy.autoDispatchChat = true
+  const e = createEngine({ state })
+  for (const text of ['你觉得这个sql修改放哪个worker好呢', '表设计该用 ts_ 还是 tb_ 呢']) {
+    const r = e.receive({ id: `q-${text.length}`, source: 'chat', threadId: `chat:q-${text.length}`, text })
+    assert.equal(r.outcome, 'candidate', text)
+  }
+  assert.equal(e.tickets().length, 0)
+})
+
+test('autoDispatchChat：派工控制指令与闸门确认提示只留候选；显式 worker 名可正确选 Worker', () => {
+  const state = emptyState()
+  state.policy.autoDispatchChat = true
+  const e = createEngine({ state })
+
+  const routing = e.receive({
+    id: 'route-1',
+    source: 'chat',
+    threadId: 'chat:route-1',
+    text: '把「backend 同步旧表名并回归」作为 tkt-8 follow-up 派给 backend',
+  })
+  assert.equal(routing.outcome, 'candidate', '派工控制指令应留给 Router，不能自动建单')
+
+  const gate = e.receive({
+    id: 'gate-1',
+    source: 'chat',
+    threadId: 'chat:gate-1',
+    text: '【lneoi-erp4-前端智能体】用户已确认按前端智能体流程开发：先 frontend_refs() 找同类参考页、按现有骨架改。',
+  })
+  assert.equal(gate.outcome, 'candidate', '闸门确认提示不是开发任务')
+  assert.equal(e.tickets().length, 0)
+
+  const backend = e.receive({
+    id: 'be-2',
+    source: 'chat',
+    threadId: 'chat:be-2',
+    text: 'backend 同步旧表名并回归',
+  })
+  assert.equal(backend.outcome, 'accepted')
+  assert.equal(backend.worker, 'backend')
+})
+
+test('Policy 迁移：旧 state 的 acceptance 宽泛关键词「回归」被移除', () => {
+  const state = emptyState()
+  const acceptance = state.policy.rules.find((r) => r.id === 'acceptance')
+  acceptance.keywords.push('回归')
+  const e = createEngine({ state })
+  const rule = e.state().policy.rules.find((r) => r.id === 'acceptance')
+  assert.equal(rule.keywords.includes('回归'), false)
+  assert.equal(rule.keywords.includes('验收'), true)
+})

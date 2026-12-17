@@ -198,6 +198,35 @@ test('watchdog：Executor 派发失败 → 工单转 person/failed + attention',
   assert.equal(watchdog.snapshot().lastError, 'worker session unavailable')
 })
 
+test('watchdog：任务发起会话峰期 pass(梭哈放行) → 该工单不被全局峰期拦住；ask 会话仍暂停', async () => {
+  const e = createEngine({ state: emptyState(), autoStart: false })
+  e.receive({ id: 'pass-t', source: 'chat', threadId: 'chat:sess-pass', text: '前端页面加导出' })
+  const t1 = e.route([{ action: 'accept', triggerId: 'pass-t' }]).results[0].ticketId
+  e.receive({ id: 'ask-t', source: 'chat', threadId: 'chat:sess-ask', text: '前端页面加筛选' })
+  const t2 = e.route([{ action: 'accept', triggerId: 'ask-t' }]).results[0].ticketId
+  const peak = { paused: true, phase: 'peak', stale: false, usable: true, reason: 'ok' }
+  const dispatched = []
+  const watchdog = createWatchdog({
+    engine: e,
+    pauseGate: {
+      check: () => peak,
+      sessionPolicy: (sid) => (sid === 'sess-pass' ? 'pass' : 'ask'),
+    },
+    executor: {
+      async dispatch({ ticket }) {
+        dispatched.push(ticket.id)
+      },
+    },
+  })
+  const result = await watchdog.pass()
+  assert.equal(result.paused, true)
+  assert.deepEqual(dispatched, [t1], '只有发起会话是 pass 的工单放行')
+  assert.equal(result.inherited.length, 1)
+  assert.equal(e.ticket(t1).stage, 'working')
+  assert.equal(e.ticket(t2).stage, 'working/queued')
+  assert.ok(result.skipped.some((s) => s.ticketId === t2 && s.reason === 'tariff_paused'))
+})
+
 test('watchdog：同一时刻只跑一轮 pass（并发调用复用在途 promise）', async () => {
   const { e } = engineWithPending('chat:watch-4')
   let calls = 0
@@ -216,4 +245,41 @@ test('watchdog：同一时刻只跑一轮 pass（并发调用复用在途 promis
   assert.equal(p1, p2)
   await Promise.all([p1, p2])
   assert.equal(calls, 1)
+})
+
+test('watchdog：自定义 chat:<标签> 线程按 originSessionId 继承主会话峰期 pass（tkt-44/45 回归）', async () => {
+  const originPass = 'session-aee0c32f-c997-4fcb-82b4-47219d16f9ef'
+  const originAsk = 'session-c98d0435-fe9b-4375-aa62-979b713866e2'
+  const e = createEngine({ state: emptyState(), autoStart: false })
+  e.receive({ id: 'custom-pass-t', source: 'chat', threadId: 'chat:voucher-push-record-table-ddl-20261217', text: '前端页面加导出' })
+  const passTicket = e.route([{
+    action: 'accept', triggerId: 'custom-pass-t', worker: 'frontend', originSessionId: originPass,
+  }]).results[0].ticketId
+  e.receive({ id: 'custom-ask-t', source: 'chat', threadId: 'chat:voucher-push-management-g1-20261217', text: '前端页面加筛选' })
+  const askTicket = e.route([{
+    action: 'accept', triggerId: 'custom-ask-t', worker: 'frontend', originSessionId: originAsk,
+  }]).results[0].ticketId
+  assert.equal(e.ticket(passTicket).threadId, 'chat:voucher-push-record-table-ddl-20261217')
+  assert.equal(e.ticket(passTicket).originSessionId, originPass)
+
+  const peak = { paused: true, phase: 'peak', stale: false, usable: true, reason: 'ok' }
+  const dispatched = []
+  const watchdog = createWatchdog({
+    engine: e,
+    pauseGate: {
+      check: () => peak,
+      sessionPolicy: (sid) => (sid === originPass ? 'pass' : 'ask'),
+    },
+    executor: {
+      async dispatch({ ticket }) {
+        dispatched.push(ticket.id)
+      },
+    },
+  })
+  const result = await watchdog.pass()
+  assert.deepEqual(dispatched, [passTicket], '自定义线程没有 session-<uuid> 时也必须按 originSessionId 放行')
+  assert.equal(result.inherited.length, 1)
+  assert.equal(e.ticket(passTicket).stage, 'working')
+  assert.ok(result.skipped.some((s) => s.ticketId === askTicket && s.reason === 'tariff_paused'))
+  assert.equal(e.ticket(askTicket).stage, 'working/queued')
 })

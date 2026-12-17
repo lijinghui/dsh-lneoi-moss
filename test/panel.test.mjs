@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 
 import { createEngine, emptyState } from '../lib/engine.js'
-import { buildPanelData, escapeHtml, registerPanelRoutes, renderPanelHtml } from '../lib/page.js'
+import { buildPanelData, escapeHtml, panelDataRevision, registerPanelRoutes, renderPanelHtml } from '../lib/page.js'
 
 function makeState() {
   const e = createEngine({ state: emptyState() })
@@ -33,6 +33,29 @@ const health = {
 
 test('panel：escapeHtml 转义', () => {
   assert.equal(escapeHtml('<script>&"\'</script>'), '&lt;script&gt;&amp;&quot;&#39;&lt;/script&gt;')
+})
+
+test('panel：稳定数据指纹不受 generatedAt 影响，刷新脚本不含整页 reload', () => {
+  const { e } = makeState()
+  const first = buildPanelData({ engine: e, getHealth: () => health })
+  const second = { ...first, generatedAt: '2099-01-01T00:00:00.000Z' }
+  assert.equal(panelDataRevision(first), panelDataRevision(second))
+  const html = renderPanelHtml(first)
+  assert.ok(!html.includes('location.reload'))
+  assert.ok(html.includes('/plugins/lneoi-moss/fragment'))
+  assert.ok(html.includes('x-panel-revision'))
+  assert.ok(html.includes('new DOMParser().parseFromString'))
+  assert.ok(html.includes('replaceWith(next)'))
+  assert.ok(html.includes('window.getSelection()'))
+  assert.ok(html.includes('captureAnchor()'))
+  assert.ok(html.includes('syncPausedControl()'), 'patch 后需恢复暂停态按钮文案')
+  assert.ok(html.includes('var filterValue'), 'patch 前需捕获工单过滤值')
+  assert.ok(html.includes('nextFilter.value = hasOption ? filterValue'), 'patch 后需回填工单过滤值')
+  assert.ok(html.includes("kind: 'detail'"), '阅读锚点需带区块/视图/序号，避免同名 details 取错')
+  assert.ok(html.includes('anchor.key.index'), 'restoreAnchor 需按序号恢复同名锚点')
+  assert.ok(html.includes('visibilitychange'))
+  assert.ok(html.includes('pagehide'))
+  assert.ok(html.includes('refresh-toggle'))
 })
 
 test('panel：数据与 Engine 状态一致，包含待人工 / wouldAccept / 健康', () => {
@@ -89,6 +112,59 @@ test('panel：实时进度显示工具动作、等待返回、latestReport，并
   assert.match(html, /最近报告：blocked/)
 })
 
+test('panel：任务流展示中文 Worker 链、真实产物与可折叠报告并转义 XSS', () => {
+  const e = createEngine({ state: emptyState() })
+  e.receive({ id: 'flow-plan', source: 'chat', threadId: 'chat:flow-panel', text: '同一个迁移任务' })
+  const planId = e.route([{ action: 'accept', triggerId: 'flow-plan', worker: 'plan' }]).results[0].ticketId
+  e.report(planId, { status: 'ready', summary: '交付 doc/迁移/计划.md' })
+  e.receive({ id: 'flow-backend', source: 'chat', threadId: 'chat:flow-panel', text: '同一个迁移任务', forceNew: true })
+  const backendId = e.route([{ action: 'accept', triggerId: 'flow-backend', worker: 'backend' }]).results[0].ticketId
+  e.report(backendId, { status: 'ready', summary: '实现 D:\\code\\Demo.java <img src=x onerror=alert(1)>' })
+  const data = buildPanelData({ engine: e, getHealth: () => health })
+  assert.equal(data.taskFlows.length, 1)
+  assert.equal(data.threadFlows.length, 1)
+  assert.deepEqual(data.threadFlows[0].steps.map((step) => step.workerLabel), ['开发计划+DBA智能体', 'Java 后端智能体'])
+  assert.equal(data.threadFlows[0].relation, 'thread-timeline')
+  assert.deepEqual(data.taskFlows[0].steps.map((step) => step.workerLabel), ['开发计划+DBA智能体', 'Java 后端智能体'])
+  assert.equal(data.taskFlows[0].steps[1].previousWorkers[0].worker, 'plan')
+  assert.doesNotThrow(() => JSON.stringify(data))
+  const html = renderPanelHtml(data)
+  assert.match(html, /任务流程 \/ Worker 链路/)
+  assert.match(html, /开发计划\+DBA智能体/)
+  assert.match(html, /Java 后端智能体/)
+  assert.match(html, /开发计划\+DBA智能体 → Java 后端智能体/)
+  assert.ok(html.includes('doc/迁移/计划.md'))
+  assert.ok(html.includes('D:\\code\\Demo.java'))
+  assert.ok(html.includes('&lt;img src=x onerror=alert(1)&gt;'))
+  assert.ok(!html.includes('<img src=x onerror=alert(1)>'))
+  assert.ok(html.includes('id="flow-ticket-filter"'))
+  assert.ok(html.includes('<details class="flow-report" data-long-key='))
+  assert.ok(html.includes('data-flow-view="task"'))
+  assert.ok(html.includes('data-count="2"'))
+  assert.ok(html.includes('data-flow-view="thread"'))
+  assert.ok(html.includes('data-view-container="task"'))
+  assert.ok(html.includes('data-view-container="thread" hidden'))
+  assert.ok(html.includes('thread-timeline'))
+  assert.ok(html.includes('function setFlowView(view)'))
+  assert.ok(html.includes('不代表因果链'))
+})
+
+test('panel：长报告默认摘要可展开、单票双列标记、区块导航与宽表首列吸附', () => {
+  const { e, ticketId } = makeState()
+  e.state().tickets[ticketId].latestReport.summary = `很长的报告`.repeat(70) + '<img src=x onerror=alert(1)>'
+  const html = renderPanelHtml(buildPanelData({ engine: e, getHealth: () => health }))
+  assert.ok(html.includes('class="long-copy"'))
+  assert.ok(html.includes('展开完整内容'))
+  assert.ok(html.includes('data-count="1"'))
+  assert.ok(html.includes('class="section-nav"'))
+  assert.ok(html.includes('data-long-key'))
+  assert.ok(html.includes("sessionStorage.setItem(panelUiKey, JSON.stringify(panelUi))"))
+  assert.ok(html.includes('href="#tickets"'))
+  assert.ok(html.includes('.tickets th:first-child,.tickets td:first-child { position:sticky; left:0'))
+  assert.ok(html.includes('&lt;img src=x onerror=alert(1)&gt;'))
+  assert.ok(!html.includes('<img src=x onerror=alert(1)>'))
+})
+
 function fakeServer() {
   const routes = []
   return {
@@ -100,7 +176,7 @@ function fakeServer() {
       },
     },
     call(path, method = 'GET') {
-      const route = routes.find((r) => r.path === path)
+      const route = routes.find((r) => r.path === path || r.path === String(path).split('?')[0])
       assert.ok(route, `route not registered: ${path}`)
       const response = { status: null, headers: {}, body: '' }
       route.handler(
@@ -139,7 +215,9 @@ test('panel：路由注册 / 跳转 / HTML / JSON / 405 / HEAD', () => {
   assert.deepEqual(fake.routes.map((r) => r.path).sort(), [
     '/plugins/lneoi-moss',
     '/plugins/lneoi-moss/',
+    '/plugins/lneoi-moss/completions',
     '/plugins/lneoi-moss/data',
+    '/plugins/lneoi-moss/fragment',
     '/plugins/lneoi-moss/graph',
     '/plugins/lneoi-moss/graph.json',
     '/plugins/lneoi-moss/graph/open',
@@ -160,6 +238,23 @@ test('panel：路由注册 / 跳转 / HTML / JSON / 405 / HEAD', () => {
   const parsed = JSON.parse(json.body)
   assert.equal(parsed.counts.waitingForHuman, 1)
   assert.equal(parsed.health.passes, 2)
+
+  const fragment = fake.call('/plugins/lneoi-moss/fragment')
+  assert.equal(fragment.status, 200)
+  assert.match(fragment.headers['content-type'], /text\/html/)
+  assert.ok(fragment.headers['x-panel-revision'])
+  assert.match(fragment.body, /data-panel-revision/)
+  assert.equal(fake.call('/plugins/lneoi-moss/fragment', 'POST').status, 405)
+
+  const completions = fake.call('/plugins/lneoi-moss/completions?sessionId=session-panel')
+  assert.equal(completions.status, 200)
+  assert.match(completions.headers['content-type'], /application\/json/)
+  const cards = JSON.parse(completions.body)
+  assert.equal(cards.ok, true)
+  assert.equal(cards.sessionId, 'session-panel')
+  assert.ok(Array.isArray(cards.cards))
+  assert.equal(cards.cardCount, 0, '当前 fixture 没有 ready/open 工单')
+  assert.equal(fake.call('/plugins/lneoi-moss/completions', 'POST').status, 405)
 
   const post = fake.call('/plugins/lneoi-moss/data', 'POST')
   assert.equal(post.status, 405)

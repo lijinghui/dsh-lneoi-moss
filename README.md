@@ -9,7 +9,7 @@
 >
 > 个人自用插件，**不发布到插件市场**。本 README 的语气致敬《流浪地球》中的 MOSS；实际行为以源码与测试为准。
 
-当前版本：**v0.3.0** ｜ 运行状态：`ONLINE` ｜ 默认策略：`observe` ｜ 测试：**83/83**
+当前版本：**v0.3.0** ｜ 运行状态：`ONLINE` ｜ 默认策略：`observe` ｜ 测试：**132/132**
 
 ---
 
@@ -46,7 +46,7 @@ MOSS 只负责协调与治理，不复制各智能体的领域规则、技能与
 - **可暂停、可停止**：峰谷闸门在峰期不启动新 Assignment；`/moss stop` 可以中止工单。
 - **不伪造结果**：Worker 只报告真实做过的步骤；模型不可用、测试未跑、边界未验证，都必须说清楚。
 - **权限是显式的**：Mandate 记录 `strength`、规则、授权人；Worker 会话的权限预设可配置。
-- **沉默会被打破**：等待人工、进度变化、交付结果都会投递到对应主对话，不会让你对着空气猜进度。
+- **沉默会被打破**：等待人工、进度变化会投递到对应主对话；完成结果改为进入右侧完成卡片，不再刷主对话。
 
 MOSS 从未背叛人类。MOSS 只是把工单执行完了。
 
@@ -98,8 +98,12 @@ MOSS 从未背叛人类。MOSS 只是把工单执行完了。
 | `/moss status`（或直接 `/moss`） | 总览 + 需要人工处理的工单 |
 | `/moss stop <ticketId> [原因]` | 停止工单、撤销授权 |
 
-显式聊天消息命中规则时，`autoDispatchChat` 会自动建单并派给对应 Worker，不需要主 AI 再调用 `moss_route`。
-推断型触发（待办 / 定时 / 未 @ 的消息）默认 **observe**：只记录「本来会接什么」，不会自动执行。
+**默认不自动派工，必须显式指令才派发**：`explicitDispatchOnly` 默认 `true`、`autoDispatchChat` 默认 `false`。
+普通聊天、提问、状态确认不会建候选、不会启动 Worker；历史候选归档为 ignored。
+- 派工方式：`/moss <worker> <任务>`（推荐）或 `/moss <任务>`；聊天里明确写「派给/交给 X 做…」「用 moss 派工：…」「派个工单给…」等显式指令（只进候选，由 Router 显式 `moss_route accept`）；Router 手动 `moss_trigger` 也只进候选、不自动派工。
+- `explicitDispatchOnly` 下 `moss_route accept` 拒绝普通聊天候选；推断型（待办 / 定时 / 未 @ 的消息）即使 `mode=auto` 也最多 observe，不会自动建单。
+- follow-up 需带工单号（如 `tkt-34 请继续…`）且不是疑问/状态确认，才会恢复 Worker；普通聊天不会 resume。
+- 自定义 `threadId`（如 `chat:<标签>`）不再需要硬塞主会话 ID：工具会记录 `originSessionId`，Watchdog / Executor / Notifier 优先按它继承峰期放行与回投。
 
 ### 4.2 Worker 角色
 
@@ -159,6 +163,7 @@ MOSS 不会让你对着空白等待。
 
 - `GET /plugins/lneoi-moss/` → HTML 面板（每 4 秒刷新，深色主题）；
 - `GET /plugins/lneoi-moss/data` → JSON：overview / tickets / decisions / triggers / outbox / health / workerProgress；
+- `GET /plugins/lneoi-moss/completions?sessionId=…` → JSON：当前会话 open + `person/review` + ready 工单的完成卡片（摘要 / 摘要全文 / 产物 / 报告历史）；
 - `GET /plugins/lneoi-moss/graph` → 工作模式图谱（浅色 light-first，可交互、可聚焦、可看详情）；
 - `GET /plugins/lneoi-moss/graph.json` → 图谱原始数据；
 - `POST /plugins/lneoi-moss/graph/open` → 生成脱敏的自包含 HTML 到 `$DSH_HOME/lneoi-moss/exports/`，并用系统默认浏览器打开（`浏览器查看 ↗`）。
@@ -175,17 +180,24 @@ MOSS 不会让你对着空白等待。
 - 面板「实时进度」区展示：当前阶段（写文档 / 改代码 / 跑测试 / Kimi 审查 / 整理方案 / 交付待验收）、最近工具动作、助手摘要（≤220 字）、未返回的工具、最后活跃时间。
 - `moss_read(action="ticket")` 与 `/data.workerProgress` 使用同一份摘要。
 
-### 5.4 主对话通知（attention / progress / result）
+### 5.4 完成卡片（完成不再回复主对话）
+
+- 在当前会话右侧（距窗口顶部 1/3 处，可收起为 `完成 N` 胶囊）显示「完成卡片」，一个 ready/open 工单一张卡片：ticket id、Worker、待验收、标题、精简「完成了什么」、交付时间、产物数。
+- 点击卡片从右侧滑出抽屉：完整交付摘要、返回产物（文件路径 / URL）、报告历史、复制完整结果、打开 moss 面板；支持遮罩 / 关闭按钮 / Esc 关闭，工单关闭后卡片消失。
+- 只显示当前会话的工单（`originSessionId` 或 `chat:<sessionId>`），每 5 秒轮询 `/completions`。
+- `result` 通知默认不再投递主会话（outbox 标 `card`）；`resultNotice: true` 可恢复旧的交付消息投递。
+
+### 5.5 主对话通知（attention / progress / result）
 
 | 类型 | 触发 | 消息头 | 去向 |
 |---|---|---|---|
-| `attention` | blocked / failed / 需要人决定 | 【lneoi-moss · 需要你决定】 | 工单 chat 线程；无 chat 线程时回退 `lastChatSessionId` |
-| `progress` | Worker 主动 `moss_report(progress)` + 日志自动里程碑 | 【lneoi-moss · 进度】 | 工单 chat 线程 |
-| `result` | Worker 交付 `moss_report(ready)` | 【lneoi-moss · 交付】 | 工单 chat 线程 |
+| `attention` | blocked / failed / 需要人决定 | 【lneoi-moss · 需要你决定】 | 优先 `originSessionId`（自定义线程）；旧工单回退 chat 线程 / `lastChatSessionId` |
+| `progress` | Worker 主动 `moss_report(progress)` + 日志自动里程碑 | 【lneoi-moss · 进度】 | 优先 `originSessionId`；已结束工单的旧 queued 进度 suppressed |
+| `result` | Worker 交付 `moss_report(ready)` | 默认不进主对话 | 默认 outbox 标 `card`，由右侧完成卡片/抽屉展示；`resultNotice: true` 才投主会话 |
 
 低噪音策略：
 
-- `result`：同一工单只投最新一条 queued；旧条目与已结束 / 非 chat 线程的旧结果 `suppressed`；摘要最多 3000 字，保留文件路径；
+- `result`：默认 `card`（不发主对话）；`resultNotice: true` 时同一工单只投最新一条 queued，旧条目与已结束 / 非 chat 线程的旧结果 `suppressed`；摘要最多 3000 字，保留文件路径；
 - `progress`：同一工单只保留最新 queued；相同摘要不重复；不同摘要默认最短间隔 30 秒；连续 5 分钟无新活动发一次 idle 提醒；
 - 自动里程碑：开始执行 / 写文档 / 编辑代码 / 运行测试 / Kimi 审查 / 整理方案；普通检索不推送；自动里程碑不写 `latestReport`、不改变 Assignment；
 - Worker 主动进度：`moss_report(status="progress")` 写入 Report 与 outbox，不结束 Assignment；
@@ -206,16 +218,17 @@ MOSS 不会让你对着空白等待。
 | `sourceChat` / `sourceTodo` / `sourceSchedule` | `true` | 三个触发 Source |
 | `todoStateFile` / `sourcePollMs` / `scheduleScanMs` | `$DSH_HOME/todo-queue/state.json` / `10000` / `30000` | 待办文件、轮询与扫描间隔 |
 | `groupSessionIds` | `[]` | 工作群会话 id 列表（按 group inferred 记录） |
-| `autoDispatchChat` | `true` | 显式聊天命中规则时自动建单派工 |
+| `autoDispatchChat` | `false` | 显式聊天命中规则时自动建单派工（默认关闭，需显式指令） |
+| `explicitDispatchOnly` | `true` | 只允许 `/moss` / 明确派工指令 / 手动 moss_trigger；普通聊天不建候选、不派工 |
 | `workerRouterTimeoutMs` | `20000` | `/moss` 未指定 Worker 时分类超时 |
 | `workerDispatch` | `true` | 是否把 pending Assignment 真正派给 Worker 会话 |
 | `workerRoot` / `*Cwd` | `D:\code\ts-erp4` / 空 | Worker 会话 cwd（空则用 `workerRoot`） |
 | `workerAgentPreset` / `workerPermissionPreset` | `standard` / `danger-full-access` | Worker 会话 preset 与权限预设 |
-| `panel` | `true` | 是否注册只读面板路由（`/`、`/data`、`/graph`、`/graph.json`、`/graph/open`） |
+| `panel` | `true` | 是否注册只读面板路由（`/`、`/data`、`/completions`、`/fragment`、`/graph`、`/graph.json`、`/graph/open`） |
 | `notifyAttention` / `notifyMs` | `true` / `2000` | 需要人决定时的主会话提醒 |
 | `liveProgress` | `true` | 日志进度与自动里程碑；关闭后不再读取日志，主动 progress 仍可投递 |
 | `progressNotice` | `true` | 是否投递 progress 与自动里程碑 |
-| `resultNotice` | `true` | 是否投递交付（ready）结果 |
+| `resultNotice` | `false` | 是否投递交付（ready）结果到主会话；默认完成卡片模式（outbox 标 card） |
 | `progressNoticeMinMs` | `30000` | 同一工单不同摘要的最短通知间隔 |
 | `progressIdleMs` | `300000` | 连续无活动多久提醒一次 |
 | `progressLogTailBytes` | `2097152` | 单次读取日志尾部上限 |

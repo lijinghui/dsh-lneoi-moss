@@ -12,6 +12,7 @@ function makeFakeCtx() {
   const resumeCalls = []
   const renameCalls = []
   const policyCalls = []
+  const sessionPolicies = new Map()
   const messages = []
   const mountCalls = []
   const permissionCalls = []
@@ -61,7 +62,11 @@ function makeFakeCtx() {
     tariffGate: {
       setSessionPolicy(session, action) {
         policyCalls.push({ session, action })
+        sessionPolicies.set(session, action)
         return { ok: true, session, policy: action }
+      },
+      sessionPolicy(session) {
+        return sessionPolicies.get(session) ?? 'ask'
       },
     },
     webServer: {
@@ -92,6 +97,7 @@ function makeFakeCtx() {
     resumeCalls,
     renameCalls,
     policyCalls,
+    sessionPolicies,
     messages,
     mountCalls,
     permissionCalls,
@@ -188,6 +194,59 @@ test('executor：已有 worker 记录但会话不在 live 时走 resume', async 
   assert.equal(e.workerOf('backend').sessionId, 'session-old')
   assert.equal(fake.messages[0].sessionId, 'session-old')
   assert.match(fake.messages[0].message.content[0].text, new RegExp(ticketId))
+})
+
+test('executor：发起会话峰期 pass(梭哈) 时 Worker 也设 pass 并可在峰期派发', async () => {
+  const e = createEngine({ state: emptyState(), autoStart: false })
+  const ticketId = acceptTicket(e, { thread: 'chat:exec-pass', text: '前端页面加导出' })
+  const fake = makeFakeCtx()
+  fake.sessionPolicies.set('exec-pass', 'pass')
+  const peak = { paused: true, phase: 'peak', stale: false, usable: true, reason: 'ok' }
+  const executor = createDshExecutor({ ctx: fake.ctx, engine: e, cwdFor: () => 'D:/repo' })
+  const watchdog = createWatchdog({
+    engine: e,
+    pauseGate: {
+      check: () => peak,
+      sessionPolicy: (sid) => fake.sessionPolicies.get(sid) ?? 'ask',
+    },
+    executor,
+  })
+  const result = await watchdog.pass()
+  assert.equal(result.launched.length, 1)
+  assert.equal(e.ticket(ticketId).stage, 'working')
+  const worker = e.workerOf('frontend')
+  assert.equal(fake.sessionPolicies.get(worker.sessionId), 'pass', 'Worker 会话应继承 pass 而非 defer')
+  assert.equal(fake.policyCalls.at(-1).action, 'pass')
+  assert.equal(fake.messages.length, 1)
+})
+
+test('executor：自定义 chat:<标签> 线程按 originSessionId 继承峰期 pass（tkt-44/45 回归）', async () => {
+  const e = createEngine({ state: emptyState(), autoStart: false })
+  const origin = 'session-aee0c32f-c997-4fcb-82b4-47219d16f9ef'
+  e.receive({ id: 'custom-origin-t', source: 'chat', threadId: 'chat:voucher-push-record-table-ddl-20261217', text: '查 Kafka 原生头传递链路' })
+  const ticketId = e.route([{
+    action: 'accept', triggerId: 'custom-origin-t', worker: 'plan', originSessionId: origin,
+  }]).results[0].ticketId
+  assert.equal(e.ticket(ticketId).originSessionId, origin)
+  const fake = makeFakeCtx()
+  fake.sessionPolicies.set(origin, 'pass')
+  const peak = { paused: true, phase: 'peak', stale: false, usable: true, reason: 'ok' }
+  const executor = createDshExecutor({ ctx: fake.ctx, engine: e, cwdFor: () => 'D:/repo' })
+  const watchdog = createWatchdog({
+    engine: e,
+    pauseGate: {
+      check: () => peak,
+      sessionPolicy: (sid) => fake.sessionPolicies.get(sid) ?? 'ask',
+    },
+    executor,
+  })
+  const result = await watchdog.pass()
+  assert.equal(result.launched.length, 1)
+  assert.equal(e.ticket(ticketId).stage, 'working')
+  const worker = e.workerOf('plan')
+  assert.equal(fake.sessionPolicies.get(worker.sessionId), 'pass', 'Worker 会话应按 originSessionId 继承 pass 而非 defer')
+  assert.equal(fake.policyCalls.at(-1).action, 'pass')
+  assert.equal(fake.messages.length, 1)
 })
 
 test('executor：被峰谷中断的 Assignment 重排后，下次派发带恢复说明', async () => {

@@ -64,9 +64,10 @@ test('client：顶部任务追踪注册到会话头部 actions 并暴露 goPanel
       inject(name, fn) {
         assert.equal(name, 'conversation.session.header.actions')
         const gen = fn()
-        const step = gen.next()
-        assert.equal(step.done, false)
-        return step.value
+        const values = []
+        for (const value of gen) values.push(value)
+        assert.ok(values.length > 0)
+        return values[0]
       },
       register(options, component) {
         slots.push({ options, component })
@@ -76,7 +77,7 @@ test('client：顶部任务追踪注册到会话头部 actions 并暴露 goPanel
   }
   mod.apply(ctx)
 
-  assert.equal(slots.length, 1)
+  assert.equal(slots.length, 2)
   assert.equal(slots[0].options.name, 'conversation.session.header.actions')
   assert.equal(slots[0].options.id, 'lneoi-moss-tracker')
   assert.equal(slots[0].options.order, 0)
@@ -85,6 +86,36 @@ test('client：顶部任务追踪注册到会话头部 actions 并暴露 goPanel
   assert.equal(typeof injected.goPanel, 'function')
   assert.equal(injected.goPanel('lneoi-moss-panel'), true)
   assert.equal(selected, 'lneoi-moss-panel')
+  assert.equal(slots[1].options.id, 'lneoi-moss-completions')
+  assert.equal(slots[1].options.order, 5)
+  assert.equal(slots[1].options.label, 'lneoi-moss 完成卡片')
+  assert.equal(typeof slots[1].component, 'function')
+  assert.equal(typeof slots[1].options.inject().goPanel, 'function')
+})
+
+test('client：完成卡片包含右侧 rail、交付抽屉、轮询和结果操作', () => {
+  const code = fs.readFileSync(clientFile, 'utf8')
+  for (const expected of [
+    '/plugins/lneoi-moss/completions',
+    'sessionId=',
+    'COMPLETIONS_POLL_MS = 5000',
+    'return portal(h(',
+    'lneoi-done-rail',
+    'top:calc(100vh / 3)',
+    'max-height:calc(100vh * 2 / 3 - 24px)',
+    'lneoi-done-drawer',
+    'role: \'dialog\'',
+    '\'aria-modal\': \'true\'',
+    'event.key === \'Escape\'',
+    'closeDrawer',
+    'navigator.clipboard.writeText',
+    'props.goPanel(PANEL_ID)',
+    'summaryFull',
+    'artifacts',
+    'reports',
+    'lneoi-moss-completions-collapsed',
+    'credentials: \'same-origin\'',
+  ]) assert.ok(code.includes(expected), `缺少 ${expected}`)
 })
 
 test('client：package.json 声明了 web client 入口', () => {

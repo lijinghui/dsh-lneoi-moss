@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 
 import { createEngine, emptyState } from '../lib/engine.js'
 import { mossTools } from '../lib/tools.js'
+import { createAttentionNotifier } from '../lib/notifier.js'
 
 function setup() {
   const e = createEngine({ state: emptyState() })
@@ -109,4 +110,69 @@ test('工具面：moss_read(ticket) 附带同一实时进度摘要', async () =>
   assert.equal(result.data.progress.phase, 'test')
   assert.match(result.summary, /实时进度：运行测试/)
   assert.match(result.summary, /等待 pwsh 返回/)
+})
+
+test('工具面：moss_route 记录调用方主会话，自定义 threadId 的交付仍回投原对话', async () => {
+  const { e, tools } = setup()
+  const exec = { agent: { id: 'session-aee' } }
+  // 触发由 Source 记录（无 exec），接单由主 AI 调用（有 exec）→ 工单记录调用方会话。
+  await tools.moss_trigger.execute({
+    source: 'chat', threadId: 'requirement-summary-voucher-push-ui', text: '写需求原型',
+  })
+  await tools.moss_route.execute({
+    decisions: [{ action: 'accept', triggerId: 'trg-1', worker: 'requirement' }],
+  }, exec)
+  assert.equal(e.ticket('tkt-1').originSessionId, 'session-aee')
+
+  await tools.moss_report.execute({ ticketId: 'tkt-1', status: 'ready', summary: '交付 doc/需求原型.md' })
+  const sent = []
+  const ctx = {
+    get(name) {
+      if (name !== 'agents') return undefined
+      return {
+        get(id) {
+          return id === 'session-aee' ? { followup(message) { sent.push(message) } } : undefined
+        },
+      }
+    },
+  }
+  createAttentionNotifier({ ctx, engine: e }).notifyPending()
+  assert.equal(sent.length, 1)
+  assert.match(sent[0].content[0].text, /【lneoi-moss · 交付】/)
+  assert.match(sent[0].content[0].text, /doc\/需求原型\.md/)
+  assert.equal(e.outbox().find((m) => m.kind === 'result' && m.ticketId === 'tkt-1').status, 'delivered')
+})
+
+test('工具面：moss_trigger 记录 originSessionId，后续 accept 时继承到工单', async () => {
+  const { e, tools } = setup()
+  const exec = { agent: { id: 'session-main' } }
+  await tools.moss_trigger.execute({
+    source: 'chat', threadId: 'requirement-manual-thread', text: '写需求原型',
+  }, exec)
+  assert.equal(e.state().triggers['trg-1'].meta.originSessionId, 'session-main')
+  await tools.moss_route.execute({
+    decisions: [{ action: 'accept', triggerId: 'trg-1', worker: 'requirement' }],
+  })
+  assert.equal(e.ticket('tkt-1').originSessionId, 'session-main')
+})
+
+test('工具面：旧自定义线程工单收到新工具 follow-up 时回填 originSessionId', async () => {
+  const { e, tools } = setup()
+  // 升级前创建的工单：没有 originSessionId
+  await tools.moss_trigger.execute({
+    source: 'chat', threadId: 'requirement-legacy', text: '写需求原型',
+  })
+  await tools.moss_route.execute({
+    decisions: [{ action: 'accept', triggerId: 'trg-1', worker: 'requirement' }],
+  })
+  assert.equal(e.ticket('tkt-1').originSessionId, '')
+
+  const exec = { agent: { id: 'session-aee' } }
+  const r = await tools.moss_trigger.execute({
+    source: 'chat', threadId: 'requirement-legacy', text: 'tkt-1 follow-up 修订原型',
+  }, exec)
+  assert.equal(r.ok, true)
+  assert.equal(r.data.followUp, true)
+  assert.equal(e.ticket('tkt-1').originSessionId, 'session-aee')
+  assert.equal(e.state().triggers['trg-2'].meta.originSessionId, 'session-aee')
 })

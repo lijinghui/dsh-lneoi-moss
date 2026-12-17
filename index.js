@@ -88,16 +88,26 @@ export const Config = z.object({
   liveProgress: z.boolean().default(true),
   /** 是否把 Worker progress 与自动里程碑投递到对应主会话。 */
   progressNotice: z.boolean().default(true),
-  /** 是否把 Worker 交付（ready）结果投递到对应主会话（同工单只投最新一条）。 */
-  resultNotice: z.boolean().default(true),
+  /**
+   * 是否把 Worker 交付（ready）结果投递到对应主会话。默认 false（完成卡片模式）：
+   * 不发主会话消息，outbox 最新 result 标为 card，改由界面右侧「完成卡片」+ 抽屉展示。
+   * 设为 true 可恢复旧行为（主对话收到【lneoi-moss · 交付】消息）。
+   */
+  resultNotice: z.boolean().default(false),
   /** 同一工单两条不同进度通知的最短间隔（毫秒）。 */
   progressNoticeMinMs: z.number().default(30000),
   /** 无新活动多久后发送一次 idle 提醒（毫秒）。 */
   progressIdleMs: z.number().default(300000),
   /** 每次最多读取会话日志尾部的字节数（mtime/size 未变时命中缓存）。 */
   progressLogTailBytes: z.number().default(2097152),
-  /** 显式聊天消息命中 Policy 规则时，自动建单并派给对应 Worker（不用等 Router 调 moss_route）。 */
-  autoDispatchChat: z.boolean().default(true),
+  /** 显式聊天消息命中 Policy 规则时，自动建单并派给对应 Worker。默认关闭：需显式 /moss 或明确派工指令。 */
+  autoDispatchChat: z.boolean().default(false),
+  /**
+   * 显式派工模式（默认开启）：只有 /moss 指令、明确派工指令（派给/交给 X、用 moss 派工…）或
+   * Router 手动 moss_trigger 才可建单/恢复 Worker；普通聊天不建候选、不派工，follow-up 需带工单号。
+   * 关闭后恢复「普通聊天进入候选」的旧行为（仍受 autoDispatchChat 控制自动派工）。
+   */
+  explicitDispatchOnly: z.boolean().default(true),
   /** /moss 未指定 Worker 且规则未命中时，调用默认模型分类 Worker 的超时（毫秒）。 */
   workerRouterTimeoutMs: z.number().default(20000),
 })
@@ -134,13 +144,35 @@ export function apply(ctx, config) {
     }
     state.policy.mode = cfg.mode
   }
-  const autoDispatch = cfg.autoDispatchChat !== false
+  const autoDispatch = cfg.autoDispatchChat === true
   const autoDispatchChanged = state.policy.autoDispatchChat !== autoDispatch
   state.policy.autoDispatchChat = autoDispatch
-  if (!loaded || autoDispatchChanged) store.save(state)
+  const explicitDispatchOnly = cfg.explicitDispatchOnly !== false
+  const explicitDispatchChanged = state.policy.explicitDispatchOnly !== explicitDispatchOnly
+  state.policy.explicitDispatchOnly = explicitDispatchOnly
+  if (!loaded || autoDispatchChanged || explicitDispatchChanged) store.save(state)
 
   // 真实插件：Assignment 先 pending，由 Watchdog 在谷期交给 Executor 派发。
   const engine = createEngine({ state, persist: (next) => store.save(next), autoStart: false })
+
+  // 显式派工模式首次启用：把历史候选归档为 ignored（不删除触发记录），避免旧候选被误 accept 自动花钱。
+  if (explicitDispatchOnly && state.sources && !state.sources.explicitDispatchOnlyArchived) {
+    try {
+      const legacy = engine.candidates().map((candidate) => candidate.triggerId ?? candidate.id).filter(Boolean)
+      if (legacy.length > 0) {
+        engine.route(legacy.map((triggerId) => ({
+          action: 'ignore',
+          triggerId,
+          reason: 'explicit_dispatch_only: 历史候选归档；派工请使用 /moss 或明确派工指令',
+        })))
+      }
+      state.sources.explicitDispatchOnlyArchived = true
+      store.save(state)
+      console.log(`[lneoi-moss] 显式派工模式：已归档 ${legacy.length} 条历史候选（不自动派工）`)
+    } catch (error) {
+      console.log(`[lneoi-moss] 归档历史候选失败：${String(error?.message || error)}`)
+    }
+  }
 
   // 暴露 Worker 会话识别服务，供其它插件（如 dsh-ts-erp4-frontend 的闸门）判断
   // 某个会话是否是 lneoi-moss 托管的 Worker，从而无人值守地走「已同意」路径。
@@ -184,6 +216,18 @@ export function apply(ctx, config) {
       }
       return { ...filePauseGate.check(), source: 'file' }
     },
+    /** 读取某会话的峰谷策略（pass / ask / defer）；供 watchdog 判断任务发起会话是否「梭哈放行」。 */
+    sessionPolicy: (sessionId) => {
+      const service = typeof ctx.get === 'function' ? ctx.get('tariffGate') : undefined
+      if (service && typeof service.sessionPolicy === 'function') {
+        try {
+          return service.sessionPolicy(sessionId)
+        } catch {
+          return null
+        }
+      }
+      return null
+    },
   }
 
   const executor = cfg.workerDispatch
@@ -208,19 +252,18 @@ export function apply(ctx, config) {
     ? createWorkerProgressReader({ dshHome: resolveDshHome(), tailBytes: Number(cfg.progressLogTailBytes ?? 2097152) })
     : null
   const getWorkerProgress = () => (progressReader ? collectWorkerProgress({ engine, reader: progressReader }) : {})
-  const notifier = (cfg.notifyAttention || cfg.progressNotice || cfg.resultNotice)
-    ? createAttentionNotifier({
-      ctx,
-      engine,
-      log: (line) => console.log(`[lneoi-moss] ${line}`),
-      attentionEnabled: cfg.notifyAttention,
-      progressEnabled: cfg.progressNotice,
-      resultEnabled: cfg.resultNotice,
-      getProgress: progressReader ? getWorkerProgress : null,
-      minProgressMs: Number(cfg.progressNoticeMinMs ?? 30000),
-      idleMs: Number(cfg.progressIdleMs ?? 300000),
-    })
-    : null
+  // 始终创建：即使 attention/progress 全关，完成卡片模式仍需把 queued result 标为 card。
+  const notifier = createAttentionNotifier({
+    ctx,
+    engine,
+    log: (line) => console.log(`[lneoi-moss] ${line}`),
+    attentionEnabled: cfg.notifyAttention,
+    progressEnabled: cfg.progressNotice,
+    resultEnabled: cfg.resultNotice,
+    getProgress: progressReader ? getWorkerProgress : null,
+    minProgressMs: Number(cfg.progressNoticeMinMs ?? 30000),
+    idleMs: Number(cfg.progressIdleMs ?? 300000),
+  })
   const workerClassifier = createWorkerClassifier({
     ctx,
     timeoutMs: Number(cfg.workerRouterTimeoutMs ?? 20000),
@@ -327,6 +370,7 @@ export function apply(ctx, config) {
     notifier: notifier ? notifier.snapshot() : null,
     progressLogs: progressReader ? progressReader.stats() : null,
     autoDispatchChat: state.policy.autoDispatchChat === true,
+    explicitDispatchOnly: state.policy.explicitDispatchOnly === true,
     sources: {
       chat: sessionSource ? sessionSource.snapshot() : null,
       todo: todoSource ? todoSource.snapshot() : null,
@@ -401,8 +445,10 @@ export function apply(ctx, config) {
       text: [
         '【lneoi-moss】',
         '· 收到带「【lneoi-moss 派工】」的工单消息时，你是 Worker：只处理该工单，用 moss_report(ticketId, status, summary, findings?) 回报；不要调用 moss_route，不要接别的工单。',
-        '· 否则你是 Router（主 AI）：用户在当前对话里的消息已由 Source 自动记录为候选，不需要再调用 moss_trigger；用 moss_read(action="candidates") 看候选，再用 moss_route 逐条 accept / ignore / stop；不要替 Worker 做具体实现。',
-        '· 显式聊天消息命中 Policy 规则时已自动建单派给 Worker：如果收到【lneoi-moss · 已自动派工】注入，请只向用户确认已派工/工单号并等 Worker 回报，不要自己重复实现。未命中规则的才留在 candidates 由你 moss_route。',
+        '· 否则你是 Router（主 AI）：默认不自动派工，普通聊天不会建单，也不会启动 Worker；不要替 Worker 做具体实现。',
+        '· 只有用户明确使用 `/moss ...` 指令，或明确说「派给/交给 X 做…」「用 moss 派工」等派工指令时，才允许建单/派工；普通聊天、提问、状态确认只作为对话处理，不要调用 moss_trigger，也不要主动 moss_route accept。',
+        '· 只有显式派工指令会产生 candidates；若 moss_read(candidates) 看到候选但用户没有明确派工要求，请 ignore 或先问用户，不要主动 accept 消耗额度。',
+        '· 工单线程里的后续消息需带上工单号（如 `tkt-8 请按审查意见继续`）才会作为 follow-up 恢复 Worker；没有工单号的普通聊天不会触发 Worker。',
         '· Worker 角色：requirement = 需求分析智能体（需求原型 + 需求↔计划反向交叉校验）、plan = 开发计划+DBA 智能体（开发计划 + 条件性表设计/DDL 草案）、frontend = 前端 AI、acceptance = 验收助手、hop = Apache Hop 助手、backend = 后端智能体。派工时在 moss_route 的 worker 字段指定。',
         '· 需求流程：主对话派 requirement 写需求原型并审查 → 派 plan 写开发计划+覆盖矩阵+（必要时）DBA 表设计 → 再派 requirement 做反向交叉校验 → 主对话最终审查后才进入开发；任何「请主对话审查」都必须由主对话审查，不得跳过。',
         '· 推断型触发（待办 / 定时 / 未 @ 的消息）默认 observe：只记录「本来会接什么」（would accept），不会自动建工单。',
@@ -474,5 +520,5 @@ export function apply(ctx, config) {
     }
   })
 
-  console.log(`[lneoi-moss] 已启动 | mode=${state.policy.mode} | 自动派工=${state.policy.autoDispatchChat === true ? 'on' : 'off'} | 状态文件=${stateFile} | 峰谷=${tariffStateFile} | watchdog=${cfg.watchdog ? `on/${cfg.watchdogMs}ms` : 'off'} | workerDispatch=${executor ? 'on' : 'off'} | notifyAttention=${notifier ? 'on' : 'off'} | sources=${[sessionSource && 'chat', todoSource && 'todo', scheduleSource && 'schedule'].filter(Boolean).join('+') || 'off'} | 工具 moss_read/moss_route/moss_trigger/moss_report/moss_ack`)
+  console.log(`[lneoi-moss] 已启动 | mode=${state.policy.mode} | 自动派工=${state.policy.autoDispatchChat === true ? 'on' : 'off'} | 显式派工=${state.policy.explicitDispatchOnly === true ? 'on' : 'off'} | 状态文件=${stateFile} | 峰谷=${tariffStateFile} | watchdog=${cfg.watchdog ? `on/${cfg.watchdogMs}ms` : 'off'} | workerDispatch=${executor ? 'on' : 'off'} | notifyAttention=${notifier ? 'on' : 'off'} | sources=${[sessionSource && 'chat', todoSource && 'todo', scheduleSource && 'schedule'].filter(Boolean).join('+') || 'off'} | 工具 moss_read/moss_route/moss_trigger/moss_report/moss_ack`)
 }

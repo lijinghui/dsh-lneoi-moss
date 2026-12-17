@@ -578,6 +578,272 @@
         )
       }
 
+      var COMPLETIONS_ROUTE = '/plugins/lneoi-moss/completions'
+      var COMPLETIONS_POLL_MS = 5000
+      var COLLAPSE_KEY = 'lneoi-moss-completions-collapsed'
+      var DONE_CSS = `
+        .lneoi-done-rail { position:fixed; right:16px; top:calc(100vh / 3); width:292px; max-width:calc(100vw - 32px); max-height:calc(100vh * 2 / 3 - 24px); overflow:auto; z-index:2147483000; color:var(--dsw-alias-label-primary,#edf2fb); font:12px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif; }
+        .lneoi-done-rail-card { color:inherit; background:var(--dsw-alias-bg-layer-1,#10161f); border:1px solid var(--dsw-alias-border-l1,#243044); border-radius:14px; box-shadow:0 16px 42px rgba(0,0,0,.32); }
+        .lneoi-done-rail-head { display:flex; align-items:center; gap:8px; padding:10px 11px; border-bottom:1px solid var(--dsw-alias-border-l1,#243044); }
+        .lneoi-done-rail-head strong { font-size:13px; }
+        .lneoi-done-rail-head button,.lneoi-done-collapsed { margin-left:auto; color:var(--dsw-alias-label-secondary,#97a4ba); background:transparent; border:0; cursor:pointer; font:inherit; }
+        .lneoi-done-item { display:block; width:100%; padding:11px; color:inherit; background:transparent; border:0; border-bottom:1px solid var(--dsw-alias-border-l1,#243044); text-align:left; cursor:pointer; font:inherit; }
+        .lneoi-done-item:last-child { border-bottom:0; }
+        .lneoi-done-item:hover,.lneoi-done-item[data-selected="true"] { background:var(--dsw-alias-bg-layer-2,#182334); }
+        .lneoi-done-item[data-selected="true"] { box-shadow:inset 2px 0 0 var(--dsw-alias-brand-primary,#818cf8); }
+        .lneoi-done-meta { display:flex; align-items:center; gap:6px; color:var(--dsw-alias-label-secondary,#97a4ba); font-size:10.5px; }
+        .lneoi-done-id { color:var(--dsw-alias-brand-primary,#818cf8); font-family:ui-monospace,SFMono-Regular,Consolas,monospace; font-weight:600; }
+        .lneoi-done-worker { color:var(--dsw-alias-state-success-primary,#34d399); }
+        .lneoi-done-stage { margin-left:auto; color:var(--dsw-alias-state-warn-primary,#fbbf24); }
+        .lneoi-done-title { display:-webkit-box; margin:6px 0 5px; overflow:hidden; color:inherit; font-weight:650; font-size:12px; line-height:1.45; -webkit-box-orient:vertical; -webkit-line-clamp:2; }
+        .lneoi-done-summary { display:-webkit-box; overflow:hidden; color:var(--dsw-alias-label-secondary,#97a4ba); font-size:11px; line-height:1.55; -webkit-box-orient:vertical; -webkit-line-clamp:2; }
+        .lneoi-done-artifacts { margin-top:6px; color:var(--dsw-alias-label-secondary,#97a4ba); font-size:10.5px; }
+        .lneoi-done-collapsed { position:fixed; right:16px; top:calc(100vh / 3); z-index:2147483000; padding:7px 10px; color:inherit; background:var(--dsw-alias-bg-layer-1,#10161f); border:1px solid var(--dsw-alias-border-l1,#243044); border-radius:999px; box-shadow:0 8px 24px rgba(0,0,0,.28); font:11px system-ui,-apple-system,"Segoe UI",sans-serif; cursor:pointer; }
+        .lneoi-done-backdrop { position:fixed; inset:0; z-index:2147483001; background:rgba(15,23,42,.42); }
+        .lneoi-done-drawer { position:fixed; top:0; right:0; bottom:0; z-index:2147483002; display:flex; flex-direction:column; width:min(560px,94vw); color:var(--dsw-alias-label-primary,#edf2fb); background:var(--dsw-alias-bg-base,#080b11); border-left:1px solid var(--dsw-alias-border-l1,#243044); box-shadow:-18px 0 50px rgba(0,0,0,.42); font:12.5px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif; animation:lneoi-done-in .16s ease-out; }
+        .lneoi-done-drawer-head { display:flex; align-items:flex-start; gap:10px; padding:16px 16px 12px; border-bottom:1px solid var(--dsw-alias-border-l1,#243044); }
+        .lneoi-done-drawer-head h2 { margin:0; color:inherit; font-size:16px; line-height:1.4; overflow-wrap:anywhere; }
+        .lneoi-done-close { flex:0 0 auto; margin-left:auto; padding:5px 8px; color:var(--dsw-alias-label-secondary,#97a4ba); background:transparent; border:1px solid var(--dsw-alias-border-l1,#243044); border-radius:7px; cursor:pointer; font:inherit; }
+        .lneoi-done-actions { display:flex; flex-wrap:wrap; gap:7px; padding:10px 16px; border-bottom:1px solid var(--dsw-alias-border-l1,#243044); }
+        .lneoi-done-actions button { padding:6px 9px; color:inherit; background:var(--dsw-alias-bg-layer-2,#182334); border:1px solid var(--dsw-alias-border-l2,#34435b); border-radius:7px; cursor:pointer; font:inherit; font-size:11px; }
+        .lneoi-done-actions button:hover { border-color:var(--dsw-alias-brand-primary,#818cf8); }
+        .lneoi-done-body { flex:1; min-height:0; padding:12px 16px 20px; overflow:auto; }
+        .lneoi-done-section { margin:0 0 15px; }
+        .lneoi-done-section h3 { margin:0 0 6px; color:var(--dsw-alias-label-secondary,#97a4ba); font-size:11px; font-weight:650; letter-spacing:.03em; }
+        .lneoi-done-fullsummary { margin:0; color:inherit; font:12px/1.7 ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif; white-space:pre-wrap; overflow-wrap:anywhere; }
+        .lneoi-done-artifact { display:block; margin:5px 0; color:var(--dsw-alias-brand-primary,#818cf8); font:11px/1.55 ui-monospace,SFMono-Regular,Consolas,monospace; overflow-wrap:anywhere; }
+        .lneoi-done-artifact code { color:inherit; background:var(--dsw-alias-bg-layer-2,#182334); border:1px solid var(--dsw-alias-border-l1,#243044); border-radius:5px; padding:2px 5px; }
+        .lneoi-done-artifact a { color:var(--dsw-alias-brand-primary,#818cf8); text-decoration:underline; }
+        .lneoi-done-reports { color:var(--dsw-alias-label-secondary,#97a4ba); font-size:11px; }
+        .lneoi-done-reports details { border-top:1px solid var(--dsw-alias-border-l1,#243044); padding-top:8px; }
+        .lneoi-done-reports summary { color:inherit; cursor:pointer; }
+        .lneoi-done-report { padding:8px 0; border-bottom:1px solid var(--dsw-alias-border-l1,#243044); }
+        .lneoi-done-report:last-child { border-bottom:0; }
+        .lneoi-done-report p { margin:4px 0 0; color:inherit; white-space:pre-wrap; overflow-wrap:anywhere; }
+        .lneoi-done-copy-status { color:var(--dsw-alias-state-success-primary,#34d399); font-size:11px; }
+        @keyframes lneoi-done-in { from { transform:translateX(24px); opacity:.7; } to { transform:translateX(0); opacity:1; } }
+        @media (max-width:640px) { .lneoi-done-rail { right:8px; width:260px; } }
+        @media (prefers-reduced-motion:reduce) { .lneoi-done-drawer { animation:none; } }
+      `
+
+      function useCompletions(sessionId) {
+        var state = useState({ cards: [], error: '', updatedAt: '' })
+        var snapshot = state[0]
+        var setSnapshot = state[1]
+        var refreshRef = useRef(null)
+        useEffect(function () {
+          var alive = true
+          var controller = null
+          if (!sessionId) {
+            setSnapshot({ cards: [], error: '', updatedAt: '' })
+            return undefined
+          }
+          setSnapshot({ cards: [], error: '', updatedAt: '' })
+          var load = function () {
+            if (controller) controller.abort()
+            controller = new AbortController()
+            return fetch(COMPLETIONS_ROUTE + '?sessionId=' + encodeURIComponent(sessionId), {
+              headers: { accept: 'application/json' }, credentials: 'same-origin', signal: controller.signal,
+            })
+              .then(function (res) {
+                if (!res.ok) throw new Error('HTTP ' + res.status)
+                return res.json()
+              })
+              .then(function (json) {
+                if (!alive) return
+                var cards = json && Array.isArray(json.cards) ? json.cards : []
+                setSnapshot({ cards: cards, error: '', updatedAt: clockText() })
+              })
+              .catch(function (error) {
+                if (!alive) return
+                setSnapshot(function (previous) {
+                  return { cards: previous.cards || [], error: String(error && error.message ? error.message : error), updatedAt: clockText() }
+                })
+              })
+          }
+          refreshRef.current = load
+          load()
+          var timer = setInterval(load, COMPLETIONS_POLL_MS)
+          return function () {
+            alive = false
+            clearInterval(timer)
+            if (controller) controller.abort()
+            refreshRef.current = null
+          }
+        }, [sessionId])
+        return { snapshot: snapshot, refresh: function () { if (refreshRef.current) refreshRef.current() } }
+      }
+
+      function CompletionCards(props) {
+        var sessionId = props.sessionId || (props.session && props.session.id) || ''
+        var snapshot = useCompletions(sessionId)
+        var selectedState = useState(null)
+        var selectedId = selectedState[0]
+        var setSelectedId = selectedState[1]
+        var collapsedState = useState(function () {
+          try { return localStorage.getItem(COLLAPSE_KEY) === '1' } catch (error) { return false }
+        })
+        var collapsed = collapsedState[0]
+        var setCollapsed = collapsedState[1]
+        var copiedState = useState(false)
+        var copied = copiedState[0]
+        var setCopied = copiedState[1]
+        var copyTimer = useRef(null)
+        var cards = snapshot.snapshot.cards || []
+        var selected = cards.find(function (card) { return card.id === selectedId }) || null
+
+        useEffect(function () {
+          setSelectedId(null)
+          setCopied(false)
+        }, [sessionId])
+        useEffect(function () {
+          if (selectedId && !selected) setSelectedId(null)
+        }, [cards, selectedId, selected])
+        useEffect(function () {
+          if (!selectedId) return undefined
+          var onKey = function (event) {
+            if (event.key === 'Escape' || event.key === 'Esc') setSelectedId(null)
+          }
+          document.addEventListener('keydown', onKey)
+          return function () { document.removeEventListener('keydown', onKey) }
+        }, [selectedId])
+        useEffect(function () {
+          return function () { if (copyTimer.current) clearTimeout(copyTimer.current) }
+        }, [])
+
+        function toggleCollapse() {
+          var next = !collapsed
+          setCollapsed(next)
+          try { localStorage.setItem(COLLAPSE_KEY, next ? '1' : '0') } catch (error) { /* ignore */ }
+        }
+        function closeDrawer() { setSelectedId(null); setCopied(false) }
+        function copyResult() {
+          if (!selected) return
+          var artifacts = (selected.artifacts || []).map(function (item) { return item.value }).join('\n')
+          var text = String(selected.summaryFull || selected.summaryShort || '') + (artifacts ? '\n\n返回产物：\n' + artifacts : '')
+          var done = function () {
+            setCopied(true)
+            if (copyTimer.current) clearTimeout(copyTimer.current)
+            copyTimer.current = setTimeout(function () { setCopied(false) }, 1800)
+          }
+          function fallbackCopy() {
+            try {
+              var area = document.createElement('textarea')
+              area.value = text
+              document.body.appendChild(area)
+              area.select()
+              document.execCommand('copy')
+              area.remove()
+              done()
+            } catch (error) { /* clipboard unavailable */ }
+          }
+          try {
+            if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+              navigator.clipboard.writeText(text).then(done, fallbackCopy)
+            } else fallbackCopy()
+          } catch (error) { fallbackCopy() }
+        }
+        function openPanel() {
+          if (typeof props.goPanel === 'function') {
+            try {
+              if (props.goPanel(PANEL_ID) !== false) { closeDrawer(); return }
+            } catch (error) { /* fallback below */ }
+          }
+          try { window.open('/plugins/lneoi-moss/', '_blank', 'noopener') } catch (error) { /* ignore */ }
+          closeDrawer()
+        }
+
+        var rail = collapsed
+          ? h('button', { key: 'collapsed', type: 'button', className: 'lneoi-done-collapsed', onClick: toggleCollapse, title: '展开完成卡片' }, '完成 ' + cards.length)
+          : h('aside', { key: 'rail', className: 'lneoi-done-rail lneoi-done-rail-card', 'aria-label': '完成卡片' }, [
+              h('div', { key: 'head', className: 'lneoi-done-rail-head' }, [
+                h('strong', { key: 'title' }, '完成卡片'),
+                h('span', { key: 'count', className: 'lneoi-done-meta' }, cards.length + ' 项'),
+                h('button', { key: 'collapse', type: 'button', onClick: toggleCollapse, 'aria-label': '收起完成卡片' }, '收起'),
+              ]),
+              cards.map(function (card) {
+                var artifacts = card.artifacts || []
+                return h('button', {
+                  key: card.id,
+                  type: 'button',
+                  className: 'lneoi-done-item',
+                  'data-selected': selectedId === card.id ? 'true' : 'false',
+                  onClick: function () { setSelectedId(selectedId === card.id ? null : card.id); setCopied(false) },
+                  title: card.title,
+                }, [
+                  h('div', { key: 'meta', className: 'lneoi-done-meta' }, [
+                    h('span', { key: 'id', className: 'lneoi-done-id' }, card.id),
+                    h('span', { key: 'worker', className: 'lneoi-done-worker' }, workerLabel(card.workerLabel || card.worker)),
+                    h('span', { key: 'stage', className: 'lneoi-done-stage' }, '待验收'),
+                  ]),
+                  h('div', { key: 'title', className: 'lneoi-done-title' }, clip(card.title, 110)),
+                  h('div', { key: 'summary', className: 'lneoi-done-summary' }, clip(card.summaryShort || card.summaryFull, 170)),
+                  h('div', { key: 'foot', className: 'lneoi-done-artifacts' }, [
+                    h('span', { key: 'time' }, card.readyAt ? ago(card.readyAt) : '已交付'),
+                    h('span', { key: 'count' }, ' · 产物 ' + (card.artifactTotal == null ? artifacts.length : card.artifactTotal) + ' 项'),
+                  ]),
+                ])
+              }),
+            ])
+        var drawer = selected
+          ? h('div', { key: 'drawer-wrap' }, [
+              h('div', { key: 'backdrop', className: 'lneoi-done-backdrop', onClick: closeDrawer, 'aria-hidden': 'true' }),
+              h('section', { key: 'drawer', className: 'lneoi-done-drawer', role: 'dialog', 'aria-modal': 'true', 'aria-label': '交付结果 ' + selected.id }, [
+                h('div', { key: 'head', className: 'lneoi-done-drawer-head' }, [
+                  h('div', { key: 'heading' }, [
+                    h('h2', { key: 'title' }, selected.title),
+                    h('div', { key: 'meta', className: 'lneoi-done-meta' }, [
+                      h('span', { key: 'id', className: 'lneoi-done-id' }, selected.id),
+                      h('span', { key: 'worker' }, workerLabel(selected.workerLabel || selected.worker)),
+                      h('span', { key: 'stage' }, selected.stage || 'person/review'),
+                      selected.readyAt ? h('span', { key: 'ready' }, selected.readyAt) : null,
+                    ]),
+                  ]),
+                  h('button', { key: 'close', type: 'button', className: 'lneoi-done-close', onClick: closeDrawer, 'aria-label': '关闭交付结果' }, '关闭 ×'),
+                ]),
+                h('div', { key: 'actions', className: 'lneoi-done-actions' }, [
+                  h('button', { key: 'copy', type: 'button', onClick: copyResult }, copied ? '已复制 ✓' : '复制完整结果'),
+                  h('button', { key: 'panel', type: 'button', onClick: openPanel }, '在 moss 面板查看 ↗'),
+                  h('button', { key: 'close2', type: 'button', onClick: closeDrawer }, '关闭'),
+                  copied ? h('span', { key: 'copied', className: 'lneoi-done-copy-status', role: 'status' }, '已复制完整结果与产物路径') : null,
+                ]),
+                h('div', { key: 'body', className: 'lneoi-done-body' }, [
+                  h('section', { key: 'summary', className: 'lneoi-done-section' }, [
+                    h('h3', { key: 'title' }, '完成了什么'),
+                    h('pre', { key: 'text', className: 'lneoi-done-fullsummary' }, selected.summaryFull || selected.summaryShort || '（无交付摘要）'),
+                  ]),
+                  h('section', { key: 'artifacts', className: 'lneoi-done-section' }, [
+                    h('h3', { key: 'title' }, '返回产物 · ' + (selected.artifactTotal == null ? (selected.artifacts || []).length : selected.artifactTotal) + ' 项'),
+                    (selected.artifacts || []).length === 0
+                      ? h('div', { key: 'empty', className: 'lneoi-done-meta' }, '未识别到文件产物')
+                      : (selected.artifacts || []).map(function (artifact, index) {
+                          return artifact.kind === 'url'
+                            ? h('a', { key: index + artifact.value, className: 'lneoi-done-artifact', href: artifact.value, target: '_blank', rel: 'noopener noreferrer', title: artifact.value }, artifact.value)
+                            : h('div', { key: index + artifact.value, className: 'lneoi-done-artifact' }, h('code', { title: artifact.value }, artifact.value))
+                        }),
+                  ]),
+                  h('section', { key: 'reports', className: 'lneoi-done-section lneoi-done-reports' }, [
+                    h('details', { key: 'details' }, [
+                      h('summary', { key: 'summary' }, '报告历史 · ' + (selected.reportCount || (selected.reports || []).length) + ' 份'),
+                      (selected.reports || []).map(function (report, index) {
+                        return h('div', { key: report.id || index, className: 'lneoi-done-report' }, [
+                          h('div', { key: 'meta', className: 'lneoi-done-meta' }, [
+                            h('span', { key: 'status' }, report.status || ''),
+                            h('span', { key: 'at' }, report.at || ''),
+                          ]),
+                          h('p', { key: 'text' }, report.summary || ''),
+                        ])
+                      }),
+                    ]),
+                  ]),
+                ]),
+              ]),
+            ])
+          : null
+        // 会话头部 actions 会裁剪 overflow：rail 与抽屉必须 portal 到 body（与 HeaderChip 浮层同一策略）。
+        return portal(h('div', { className: 'lneoi-done' }, h('style', null, DONE_CSS), cards.length > 0 ? rail : null, drawer))
+      }
+
       class Guard extends React.Component {
         constructor(props) {
           super(props)
@@ -639,6 +905,31 @@
               },
             },
             isolate(HeaderChip),
+          )
+          yield ctx.slots.register(
+            {
+              name: 'conversation.session.header.actions',
+              id: 'lneoi-moss-completions',
+              order: 5,
+              label: 'lneoi-moss 完成卡片',
+              inject: function () {
+                var layout = ctx.get('layout')
+                return {
+                  goPanel: function (id) {
+                    try {
+                      if (layout && typeof layout.selectPanel === 'function') {
+                        layout.selectPanel(id)
+                        return true
+                      }
+                    } catch (error) {
+                      console.warn('[lneoi-moss] selectPanel 失败', error)
+                    }
+                    return false
+                  },
+                }
+              },
+            },
+            isolate(CompletionCards),
           )
         })
       }
